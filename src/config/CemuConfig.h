@@ -86,6 +86,7 @@ enum UpscalingFilter
 	kBicubicFilter,
 	kBicubicHermiteFilter,
 	kNearestNeighborFilter,
+	kFsrFilter,
 };
 
 enum FullscreenScaling

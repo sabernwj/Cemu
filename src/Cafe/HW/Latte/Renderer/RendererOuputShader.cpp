@@ -114,6 +114,452 @@ void main(){
 }
 )";
 
+
+
+const std::string RendererOutputShader::s_fsr_shader_source =
+
+R"(
+
+// AMD FidelityFX Super Resolution 1.0
+
+// Copyright (c) 2021 Advanced Micro Devices, Inc. All rights reserved.
+
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+
+// of this software and associated documentation files (the "Software"), to deal
+
+// in the Software without restriction, including without limitation the rights
+
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+
+// copies of the Software, and to permit persons to whom the Software is
+
+// furnished to do so, subject to the following conditions:
+
+// The above copyright notice and this permission notice shall be included in
+
+// all copies or substantial portions of the Software.
+
+
+
+#define FSR_RCAS_LIMIT (0.25 - (1.0 / 16.0))
+
+
+
+void FsrEasuCon(
+
+    out vec4 con0,
+
+    out vec4 con1,
+
+    out vec4 con2,
+
+    out vec4 con3,
+
+    vec2 inputViewportInPixels,
+
+    vec2 inputSizeInPixels,
+
+    vec2 outputSizeInPixels)
+
+{
+
+    con0 = vec4(inputViewportInPixels.x / outputSizeInPixels.x,
+
+                inputViewportInPixels.y / outputSizeInPixels.y,
+
+                0.5 * inputViewportInPixels.x / outputSizeInPixels.x - 0.5,
+
+                0.5 * inputViewportInPixels.y / outputSizeInPixels.y - 0.5);
+
+    con1 = vec4(1.0 / inputSizeInPixels.x, 1.0 / inputSizeInPixels.y,
+
+                1.0 / inputSizeInPixels.x, -1.0 / inputSizeInPixels.y);
+
+    con2 = vec4(-1.0 / inputSizeInPixels.x, 2.0 / inputSizeInPixels.y,
+
+                1.0 / inputSizeInPixels.x, 2.0 / inputSizeInPixels.y);
+
+    con3 = vec4(0.0 / inputSizeInPixels.x, 4.0 / inputSizeInPixels.y,
+
+                0.0, 0.0);
+
+}
+
+
+
+void FsrEasuTap(
+
+    inout vec3 aC, inout float aW,
+
+    vec2 off, vec2 dir, vec2 len,
+
+    float lob, float clp, vec3 c)
+
+{
+
+    vec2 v = vec2(dot(off, dir), dot(off, vec2(-dir.y, dir.x)));
+
+    v *= len;
+
+    float d2 = min(dot(v, v), clp);
+
+    float wB = 2.0 / 5.0 * d2 - 1.0;
+
+    float wA = lob * d2 - 1.0;
+
+    wB *= wB;
+
+    wA *= wA;
+
+    wB = 25.0 / 16.0 * wB + -(25.0 / 16.0 - 1.0);
+
+    float w = wB * wA;
+
+    aC += c * w;
+
+    aW += w;
+
+}
+
+
+
+void FsrEasuSet(
+
+    inout vec2 dir, inout float len,
+
+    vec2 pp, bool biS, bool biT, bool biU, bool biV,
+
+    float lA, float lB, float lC, float lD, float lE)
+
+{
+
+    float w = 0.0;
+
+    if (biS) w = (1.0 - pp.x) * (1.0 - pp.y);
+
+    if (biT) w =        pp.x  * (1.0 - pp.y);
+
+    if (biU) w = (1.0 - pp.x) *        pp.y;
+
+    if (biV) w =        pp.x  *        pp.y;
+
+
+
+    float dc = lD - lC;
+
+    float cb = lC - lB;
+
+    float lenX = max(abs(dc), abs(cb));
+
+    lenX = clamp(lenX * w, 0.0, 1.0);
+
+    float dirX = lD - lB;
+
+    dir.x += dirX * w;
+
+    len += lenX;
+
+
+
+    float ca = lC - lA;
+
+    float ec = lE - lC;
+
+    float lenY = max(abs(ca), abs(ec));
+
+    lenY = clamp(lenY * w, 0.0, 1.0);
+
+    float dirY = lE - lA;
+
+    dir.y += dirY * w;
+
+    len += lenY;
+
+}
+
+
+
+vec3 FsrEasuF(vec2 p, vec4 con0, vec4 con1, vec4 con2, vec4 con3)
+
+{
+
+    vec2 pp = p * con0.xy + con0.zw;
+
+    vec2 fp = floor(pp);
+
+    pp -= fp;
+
+
+
+    vec2 p0 = fp * con1.xy + con1.zw;
+
+    vec2 p1 = p0 + con2.xy;
+
+    vec2 p2 = p0 + con2.zw;
+
+    vec2 p3 = p0 + con3.xy;
+
+
+
+    vec4 bczzR = textureGather(textureSrc, p0, 0);
+
+    vec4 bczzG = textureGather(textureSrc, p0, 1);
+
+    vec4 bczzB = textureGather(textureSrc, p0, 2);
+
+
+
+    vec4 ijfeR = textureGather(textureSrc, p1, 0);
+
+    vec4 ijfeG = textureGather(textureSrc, p1, 1);
+
+    vec4 ijfeB = textureGather(textureSrc, p1, 2);
+
+
+
+    vec4 klhgR = textureGather(textureSrc, p2, 0);
+
+    vec4 klhgG = textureGather(textureSrc, p2, 1);
+
+    vec4 klhgB = textureGather(textureSrc, p2, 2);
+
+
+
+    vec4 zzonR = textureGather(textureSrc, p3, 0);
+
+    vec4 zzonG = textureGather(textureSrc, p3, 1);
+
+    vec4 zzonB = textureGather(textureSrc, p3, 2);
+
+
+
+    float bL = bczzR.x * 0.5 + (bczzG.x * 0.5);
+
+    float cL = bczzR.y * 0.5 + (bczzG.y * 0.5);
+
+    float iL = ijfeR.x * 0.5 + (ijfeG.x * 0.5);
+
+    float jL = ijfeR.y * 0.5 + (ijfeG.y * 0.5);
+
+    float fL = ijfeR.z * 0.5 + (ijfeG.z * 0.5);
+
+    float eL = ijfeR.w * 0.5 + (ijfeG.w * 0.5);
+
+    float kL = klhgR.x * 0.5 + (klhgG.x * 0.5);
+
+    float lL = klhgR.y * 0.5 + (klhgG.y * 0.5);
+
+    float hL = klhgR.z * 0.5 + (klhgG.z * 0.5);
+
+    float gL = klhgR.w * 0.5 + (klhgG.w * 0.5);
+
+    float oL = zzonR.z * 0.5 + (zzonG.z * 0.5);
+
+    float nL = zzonR.w * 0.5 + (zzonG.w * 0.5);
+
+
+
+    vec2 dir = vec2(0.0);
+
+    float len = 0.0;
+
+    FsrEasuSet(dir, len, pp, true, false, false, false, bL, eL, fL, gL, jL);
+
+    FsrEasuSet(dir, len, pp, false, true, false, false, cL, fL, gL, hL, kL);
+
+    FsrEasuSet(dir, len, pp, false, false, true, false, fL, iL, jL, kL, nL);
+
+    FsrEasuSet(dir, len, pp, false, false, false, true, gL, jL, kL, lL, oL);
+
+
+
+    vec2 dir2 = dir * dir;
+
+    float dirR = dir2.x + dir2.y;
+
+    bool zro = dirR < (1.0 / 32768.0);
+
+    dirR = inversesqrt(dirR);
+
+    if (zro) dirR = 1.0;
+
+    dir *= vec2(dirR);
+
+
+
+    len = len * 0.5;
+
+    len *= len;
+
+
+
+    float stretch = dot(dir, dir) / (max(abs(dir.x), abs(dir.y)));
+
+
+
+    vec2 len2 = vec2(1.0 + (stretch - 1.0) * len, 1.0 + -0.5 * len);
+
+
+
+    float lob = 0.5 + (1.0 / 4.0 - 0.04) - 0.5 * len;
+
+    float clp = 1.0 / lob;
+
+
+
+    vec3 min4 = min(min(vec3(ijfeR.z, ijfeG.z, ijfeB.z),
+
+                        vec3(klhgR.w, klhgG.w, klhgB.w)),
+
+                    min(vec3(ijfeR.y, ijfeG.y, ijfeB.y),
+
+                        vec3(klhgR.x, klhgG.x, klhgB.x)));
+
+    vec3 max4 = max(max(vec3(ijfeR.z, ijfeG.z, ijfeB.z),
+
+                        vec3(klhgR.w, klhgG.w, klhgB.w)),
+
+                    max(vec3(ijfeR.y, ijfeG.y, ijfeB.y),
+
+                        vec3(klhgR.x, klhgG.x, klhgB.x)));
+
+
+
+    vec3 aC = vec3(0.0);
+
+    float aW = 0.0;
+
+    FsrEasuTap(aC, aW, vec2( 0.0, -1.0) - pp, dir, len2, lob, clp, vec3(bczzR.x, bczzG.x, bczzB.x));
+
+    FsrEasuTap(aC, aW, vec2( 1.0, -1.0) - pp, dir, len2, lob, clp, vec3(bczzR.y, bczzG.y, bczzB.y));
+
+    FsrEasuTap(aC, aW, vec2(-1.0,  1.0) - pp, dir, len2, lob, clp, vec3(ijfeR.x, ijfeG.x, ijfeB.x));
+
+    FsrEasuTap(aC, aW, vec2( 0.0,  1.0) - pp, dir, len2, lob, clp, vec3(ijfeR.y, ijfeG.y, ijfeB.y));
+
+    FsrEasuTap(aC, aW, vec2( 0.0,  0.0) - pp, dir, len2, lob, clp, vec3(ijfeR.z, ijfeG.z, ijfeB.z));
+
+    FsrEasuTap(aC, aW, vec2(-1.0,  0.0) - pp, dir, len2, lob, clp, vec3(ijfeR.w, ijfeG.w, ijfeB.w));
+
+    FsrEasuTap(aC, aW, vec2( 1.0,  1.0) - pp, dir, len2, lob, clp, vec3(klhgR.x, klhgG.x, klhgB.x));
+
+    FsrEasuTap(aC, aW, vec2( 2.0,  1.0) - pp, dir, len2, lob, clp, vec3(klhgR.y, klhgG.y, klhgB.y));
+
+    FsrEasuTap(aC, aW, vec2( 2.0,  0.0) - pp, dir, len2, lob, clp, vec3(klhgR.z, klhgG.z, klhgB.z));
+
+    FsrEasuTap(aC, aW, vec2( 1.0,  0.0) - pp, dir, len2, lob, clp, vec3(klhgR.w, klhgG.w, klhgB.w));
+
+    FsrEasuTap(aC, aW, vec2( 1.0,  2.0) - pp, dir, len2, lob, clp, vec3(zzonR.z, zzonG.z, zzonB.z));
+
+    FsrEasuTap(aC, aW, vec2( 2.0,  2.0) - pp, dir, len2, lob, clp, vec3(zzonR.w, zzonG.w, zzonB.w));
+
+
+
+    aC /= aW;
+
+    return clamp(aC, min4, max4);
+
+}
+
+
+
+vec3 FsrRcasF(vec3 color, vec2 p, vec4 con0, vec4 con1, vec4 con2, vec4 con3)
+
+{
+
+    vec2 texelStep = vec2(1.0 / max(outputResolution.x, 1.0), 1.0 / max(outputResolution.y, 1.0));
+
+    vec3 b = FsrEasuF(clamp(p + vec2(0.0, -texelStep.y), vec2(0.0), vec2(1.0)), con0, con1, con2, con3);
+
+    vec3 d = FsrEasuF(clamp(p + vec2(-texelStep.x, 0.0), vec2(0.0), vec2(1.0)), con0, con1, con2, con3);
+
+    vec3 e = color;
+
+    vec3 f = FsrEasuF(clamp(p + vec2(texelStep.x, 0.0), vec2(0.0), vec2(1.0)), con0, con1, con2, con3);
+
+    vec3 h = FsrEasuF(clamp(p + vec2(0.0, texelStep.y), vec2(0.0), vec2(1.0)), con0, con1, con2, con3);
+
+
+
+    float bL = b.g * 0.5 + (b.r * 0.5 + b.b * 0.5) * 0.5;
+
+    float dL = d.g * 0.5 + (d.r * 0.5 + d.b * 0.5) * 0.5;
+
+    float eL = e.g * 0.5 + (e.r * 0.5 + e.b * 0.5) * 0.5;
+
+    float fL = f.g * 0.5 + (f.r * 0.5 + f.b * 0.5) * 0.5;
+
+    float hL = h.g * 0.5 + (h.r * 0.5 + h.b * 0.5) * 0.5;
+
+
+
+    float nz = 0.25 * (bL + dL + fL + hL) - eL;
+
+    nz = clamp(abs(nz) / (max(max(bL, dL), max(eL, max(fL, hL))) - min(min(bL, dL), min(eL, min(fL, hL)))),
+
+               0.0, 1.0);
+
+    nz = 1.0 - 0.5 * nz;
+
+
+
+    vec3 mn4 = min(b, min(d, min(f, h)));
+
+    vec3 mx4 = max(b, max(d, max(f, h)));
+
+
+
+    vec2 peakC = vec2(1.0, -4.0);
+
+
+
+    vec3 hitMin = mn4 / (4.0 * mx4);
+
+    vec3 hitMax = (peakC.x - mx4) / (4.0 * mn4 + peakC.y);
+
+    vec3 lobeRGB = max(-hitMin, hitMax);
+
+    float lobe = max(-FSR_RCAS_LIMIT, min(max(lobeRGB.r, max(lobeRGB.g, lobeRGB.b)), 0.0)) * nz;
+
+
+
+    return (lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0);
+
+}
+
+
+
+void main()
+
+{
+
+    vec4 con0, con1, con2, con3;
+
+    FsrEasuCon(con0, con1, con2, con3,
+
+               textureSrcResolution,
+
+               nativeResolution,
+
+               outputResolution);
+
+
+
+    vec3 color = FsrEasuF(passUV, con0, con1, con2, con3);
+
+    color = FsrRcasF(color, passUV, con0, con1, con2, con3);
+
+
+
+    colorOut0 = vec4(color, 1.0);
+
+}
+
+)";
+
+
+
 RendererOutputShader::RendererOutputShader(const std::string& vertex_source, const std::string& fragment_source)
 {
 	auto finalFragmentSrc = PrependFragmentPreamble(fragment_source);
@@ -181,6 +627,9 @@ RendererOutputShader* RendererOutputShader::s_bicubic_shader_ud;
 
 RendererOutputShader* RendererOutputShader::s_hermit_shader;
 RendererOutputShader* RendererOutputShader::s_hermit_shader_ud;
+
+RendererOutputShader* RendererOutputShader::s_fsr_shader;
+RendererOutputShader* RendererOutputShader::s_fsr_shader_ud;
 
 std::string RendererOutputShader::GetOpenGlVertexSource(bool render_upside_down)
 {
@@ -324,6 +773,9 @@ void RendererOutputShader::InitializeStatic()
 
 	s_hermit_shader = new RendererOutputShader(vertex_source, s_hermite_shader_source);
 	s_hermit_shader_ud = new RendererOutputShader(vertex_source_ud, s_hermite_shader_source);
+
+	s_fsr_shader = new RendererOutputShader(vertex_source, s_fsr_shader_source);
+	s_fsr_shader_ud = new RendererOutputShader(vertex_source_ud, s_fsr_shader_source);
 }
 
 void RendererOutputShader::ShutdownStatic()
@@ -336,4 +788,7 @@ void RendererOutputShader::ShutdownStatic()
 
 	delete s_hermit_shader;
 	delete s_hermit_shader_ud;
+
+	delete s_fsr_shader;
+	delete s_fsr_shader_ud;
 }
